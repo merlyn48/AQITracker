@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Breathe — Air Quality Globe</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Cormorant+Garamond:wght@300;400;600&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --good:        #00e400;
+    --moderate:    #ffff00;
+    --sensitive:   #ff7e00;
+    --unhealthy:   #ff0000;
+    --very:        #8f3f97;
+    --hazardous:   #7e0023;
+    --bg:          #02060f;
+    --surface:     rgba(255,255,255,0.04);
+    --border:      rgba(255,255,255,0.08);
+    --text:        rgba(255,255,255,0.9);
+    --muted:       rgba(255,255,255,0.4);
+    --mono:        'DM Mono', monospace;
+    --serif:       'Cormorant Garamond', serif;
+  }
+
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--mono); }
+
+  #canvas-wrap { position: fixed; inset: 0; }
+  canvas { width: 100% !important; height: 100% !important; display: block; }
+
+  /* Vignette */
+  #canvas-wrap::after {
+    content: '';
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(2,6,15,0.7) 100%);
+    pointer-events: none;
+  }
+
+  /* Top bar */
+  #topbar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 20px 28px;
+    z-index: 10;
+  }
+
+  #brand {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 300;
+    letter-spacing: 0.08em;
+    color: var(--text);
+  }
+
+  #brand span { color: var(--muted); font-size: 13px; font-family: var(--mono); font-weight: 300; margin-left: 12px; letter-spacing: 0.05em; }
+
+  /* Search */
+  #search-wrap {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 20; display: flex; gap: 0; width: min(480px, 88vw);
+  }
+
+  #city-input {
+    flex: 1;
+    background: rgba(2,6,15,0.85);
+    border: 1px solid var(--border);
+    border-right: none;
+    border-radius: 4px 0 0 4px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    padding: 10px 16px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  #city-input::placeholder { color: var(--muted); }
+  #city-input:focus { border-color: rgba(255,255,255,0.25); }
+
+  #search-btn {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid var(--border);
+    border-radius: 0 4px 4px 0;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 10px 18px;
+    cursor: pointer;
+    letter-spacing: 0.06em;
+    transition: background 0.2s;
+  }
+  #search-btn:hover { background: rgba(255,255,255,0.13); }
+
+  /* AQI Panel */
+  #aqi-panel {
+    position: fixed;
+    bottom: 32px; left: 32px;
+    z-index: 20;
+    width: 280px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: rgba(2,6,15,0.82);
+    backdrop-filter: blur(12px);
+    padding: 20px 22px;
+    opacity: 0;
+    transform: translateY(12px);
+    transition: opacity 0.5s ease, transform 0.5s ease;
+    pointer-events: none;
+  }
+  #aqi-panel.visible { opacity: 1; transform: translateY(0); pointer-events: all; }
+
+  #aqi-city { font-family: var(--serif); font-size: 20px; font-weight: 400; color: var(--text); margin-bottom: 2px; }
+  #aqi-country { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 16px; }
+
+  #aqi-bar-wrap { margin-bottom: 16px; }
+  #aqi-bar-label { font-size: 10px; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 6px; }
+  #aqi-bar-track {
+    width: 100%; height: 4px;
+    background: linear-gradient(to right, #00e400, #ffff00, #ff7e00, #ff0000, #8f3f97, #7e0023);
+    border-radius: 2px;
+    position: relative;
+  }
+  #aqi-bar-thumb {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid #fff;
+    background: #fff;
+    transition: left 0.6s ease;
+  }
+
+  #aqi-row { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  #aqi-num { font-size: 48px; font-weight: 300; line-height: 1; transition: color 0.6s; }
+  #aqi-unit { font-size: 11px; color: var(--muted); }
+  #aqi-status { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 18px; transition: color 0.6s; }
+
+  #pollutants { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pol {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px 10px;
+  }
+  .pol-name { font-size: 10px; color: var(--muted); letter-spacing: 0.06em; margin-bottom: 3px; }
+  .pol-val { font-size: 14px; font-weight: 400; color: var(--text); }
+  .pol-unit { font-size: 10px; color: var(--muted); margin-left: 2px; }
+
+  /* Color accent strip */
+  #accent-strip {
+    position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    border-radius: 6px 6px 0 0;
+    transition: background 0.6s ease;
+  }
+
+  /* Legend */
+  #legend {
+    position: fixed; right: 28px; bottom: 32px;
+    z-index: 20; display: flex; flex-direction: column; gap: 6px;
+  }
+  .leg { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .leg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+  /* Error */
+  #err {
+    position: fixed; top: 72px; left: 50%; transform: translateX(-50%);
+    background: rgba(160,30,30,0.85);
+    color: #fff; font-size: 12px; padding: 8px 18px;
+    border-radius: 4px; display: none; z-index: 30;
+    letter-spacing: 0.04em;
+  }
+
+  /* Hint */
+  #hint {
+    position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; color: var(--muted); letter-spacing: 0.06em;
+    pointer-events: none; transition: opacity 0.4s;
+  }
+  #hint.hidden { opacity: 0; }
+
+  /* Loading overlay */
+  #loading-overlay {
+    position: fixed; inset: 0; background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100; transition: opacity 0.8s ease;
+  }
+  #loading-overlay.fade { opacity: 0; pointer-events: none; }
+  #loading-text { font-family: var(--serif); font-size: 28px; font-weight: 300; color: var(--muted); letter-spacing: 0.1em; }
+</style>
+</head>
+<body>
+
+<div id="loading-overlay"><div id="loading-text">Loading Earth…</div></div>
+
+<div id="canvas-wrap"><canvas id="globe"></canvas></div>
+
+<div id="topbar">
+  <div id="brand">Breathe <span>Air Quality Globe</span></div>
+</div>
+
+<div id="search-wrap">
+  <input id="city-input" type="text" placeholder="Search any city — Tokyo, Lagos, Delhi…" autocomplete="off" />
+  <button id="search-btn">GO</button>
+</div>
+
+<div id="aqi-panel">
+  <div id="accent-strip"></div>
+  <div id="aqi-city"></div>
+  <div id="aqi-country"></div>
+  <div id="aqi-bar-wrap">
+    <div id="aqi-bar-label">AQI Scale</div>
+    <div id="aqi-bar-track"><div id="aqi-bar-thumb"></div></div>
+  </div>
+  <div id="aqi-row"><div id="aqi-num">—</div><div id="aqi-unit">US AQI</div></div>
+  <div id="aqi-status"></div>
+  <div id="pollutants"></div>
+</div>
+
+<div id="legend">
+  <div class="leg"><div class="leg-dot" style="background:#00e400"></div>Good (0–50)</div>
+  <div class="leg"><div class="leg-dot" style="background:#ffff00"></div>Moderate (51–100)</div>
+  <div class="leg"><div class="leg-dot" style="background:#ff7e00"></div>Sensitive (101–150)</div>
+  <div class="leg"><div class="leg-dot" style="background:#ff0000"></div>Unhealthy (151–200)</div>
+  <div class="leg"><div class="leg-dot" style="background:#8f3f97"></div>Very Unhealthy (201–300)</div>
+  <div class="leg"><div class="leg-dot" style="background:#7e0023"></div>Hazardous (301+)</div>
+</div>
+
+<div id="hint">Drag to rotate · Search any city</div>
+<div id="err"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const AQI_LEVELS = [
+  { max: 50,  color: '#00e400', status: 'Good' },
+  { max: 100, color: '#ffff00', status: 'Moderate' },
+  { max: 150, color: '#ff7e00', status: 'Unhealthy for Sensitive Groups' },
+  { max: 200, color: '#ff0000', status: 'Unhealthy' },
+  { max: 300, color: '#8f3f97', status: 'Very Unhealthy' },
+  { max: 500, color: '#7e0023', status: 'Hazardous' },
+];
+
+function getLevel(aqi) {
+  for (const l of AQI_LEVELS) if (aqi <= l.max) return l;
+  return AQI_LEVELS[AQI_LEVELS.length - 1];
+}
+
+// Three.js setup
+const canvas = document.getElementById('globe');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setClearColor(0x02060f, 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
+camera.position.z = 2.6;
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Stars
+const starGeo = new THREE.BufferGeometry();
+const sc = 2000;
+const sp = new Float32Array(sc * 3);
+for (let i = 0; i < sc * 3; i++) sp[i] = (Math.random() - 0.5) * 300;
+starGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, transparent: true, opacity: 0.7 })));
+
+// Earth
+const earthGeo = new THREE.SphereGeometry(1, 64, 64);
+const texLoader = new THREE.TextureLoader();
+
+const earthMat = new THREE.MeshPhongMaterial({ color: 0x1a3a6a });
+const earth = new THREE.Mesh(earthGeo, earthMat);
+scene.add(earth);
+
+// Try loading texture from unpkg
+texLoader.load(
+  'https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg',
+  tex => {
+    earth.material = new THREE.MeshPhongMaterial({ map: tex, specular: new THREE.Color(0x111122), shininess: 8 });
+    document.getElementById('loading-overlay').classList.add('fade');
+    setTimeout(() => document.getElementById('loading-overlay').remove(), 900);
+  },
+  undefined,
+  () => {
+    texLoader.load(
+      'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg',
+      tex => {
+        earth.material = new THREE.MeshPhongMaterial({ map: tex });
+        document.getElementById('loading-overlay').classList.add('fade');
+        setTimeout(() => document.getElementById('loading-overlay').remove(), 900);
+      },
+      undefined,
+      () => {
+        document.getElementById('loading-overlay').classList.add('fade');
+        setTimeout(() => document.getElementById('loading-overlay').remove(), 900);
+      }
+    );
+  }
+);
+
+// Atmosphere glow
+const atmGeo = new THREE.SphereGeometry(1.02, 64, 64);
+const atmMat = new THREE.MeshPhongMaterial({
+  color: 0x4488ff, transparent: true, opacity: 0.06, side: THREE.FrontSide
+});
+scene.add(new THREE.Mesh(atmGeo, atmMat));
+
+// Lighting
+scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(5, 3, 5);
+scene.add(sun);
+
+// Marker
+let marker = null;
+function placeMarker(lat, lon, color) {
+  if (marker) scene.remove(marker);
+  const pos = latLonToXYZ(lat, lon, 1.015);
+  const geo = new THREE.SphereGeometry(0.018, 16, 16);
+  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color) });
+  marker = new THREE.Mesh(geo, mat);
+  marker.position.copy(pos);
+  scene.add(marker);
+
+  // Pulse ring
+  if (window._ring) scene.remove(window._ring);
+  const rGeo = new THREE.RingGeometry(0.022, 0.032, 32);
+  const rMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color), side: THREE.DoubleSide, transparent: true, opacity: 0.6 });
+  window._ring = new THREE.Mesh(rGeo, rMat);
+  window._ring.position.copy(pos);
+  window._ring.lookAt(new THREE.Vector3(0, 0, 0));
+  scene.add(window._ring);
+}
+
+function latLonToXYZ(lat, lon, r) {
+  const phi = (90 - lat) * Math.PI / 180;
+  const theta = (lon + 180) * Math.PI / 180;
+  return new THREE.Vector3(
+    -r * Math.sin(phi) * Math.cos(theta),
+    r * Math.cos(phi),
+    r * Math.sin(phi) * Math.sin(theta)
+  );
+}
+
+// Rotation / drag
+let isDrag = false, prevX = 0, prevY = 0, velX = 0, velY = 0;
+let autoRotate = true;
+let targetQ = null, flying = false;
+
+canvas.addEventListener('mousedown', e => { isDrag = true; autoRotate = false; flying = false; prevX = e.clientX; prevY = e.clientY; velX = velY = 0; });
+window.addEventListener('mouseup', () => { isDrag = false; });
+window.addEventListener('mousemove', e => {
+  if (!isDrag) return;
+  velY = (e.clientX - prevX) * 0.004;
+  velX = (e.clientY - prevY) * 0.004;
+  earth.rotation.y += velY;
+  earth.rotation.x = Math.max(-1.2, Math.min(1.2, earth.rotation.x + velX));
+  prevX = e.clientX; prevY = e.clientY;
+});
+
+canvas.addEventListener('touchstart', e => { isDrag = true; autoRotate = false; flying = false; prevX = e.touches[0].clientX; prevY = e.touches[0].clientY; });
+canvas.addEventListener('touchend', () => { isDrag = false; });
+canvas.addEventListener('touchmove', e => {
+  if (!isDrag) return;
+  const dx = e.touches[0].clientX - prevX, dy = e.touches[0].clientY - prevY;
+  earth.rotation.y += dx * 0.004;
+  earth.rotation.x = Math.max(-1.2, Math.min(1.2, earth.rotation.x + dy * 0.004));
+  prevX = e.touches[0].clientX; prevY = e.touches[0].clientY;
+});
+
+function flyTo(lat, lon) {
+  autoRotate = false; flying = true;
+  const phi = (90 - lat) * Math.PI / 180;
+  const theta = (lon + 180) * Math.PI / 180;
+  targetQ = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(-(phi - Math.PI / 2), -theta + Math.PI, 0, 'YXZ')
+  );
+}
+
+let t = 0;
+function animate() {
+  requestAnimationFrame(animate);
+  t += 0.016;
+
+  if (autoRotate) earth.rotation.y += 0.0018;
+
+  if (!isDrag && !autoRotate && !flying) {
+    velX *= 0.93; velY *= 0.93;
+    earth.rotation.y += velY;
+    earth.rotation.x = Math.max(-1.2, Math.min(1.2, earth.rotation.x + velX));
+  }
+
+  if (flying && targetQ) {
+    earth.quaternion.slerp(targetQ, 0.04);
+    if (earth.quaternion.angleTo(targetQ) < 0.008) flying = false;
+  }
+
+  if (window._ring) {
+    const scale = 1 + 0.3 * Math.sin(t * 2);
+    window._ring.scale.setScalar(scale);
+    window._ring.material.opacity = 0.3 + 0.3 * Math.sin(t * 2);
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+// AQI fetch
+async function searchCity(name) {
+  showErr('');
+  document.getElementById('search-btn').textContent = '…';
+
+  try {
+    const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(name)}&format=json&limit=1`);
+    const geo = await geoRes.json();
+    if (!geo.length) { showErr('City not found.'); return; }
+
+    const lat = parseFloat(geo[0].lat);
+    const lon = parseFloat(geo[0].lon);
+    const parts = geo[0].display_name.split(',');
+    const city = parts[0].trim();
+    const country = parts[parts.length - 1].trim();
+
+    const aqiRes = await fetch(
+      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&hourly=us_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=auto&forecast_days=1`
+    );
+    const aqiData = await aqiRes.json();
+
+    const hour = new Date().getHours();
+    const getVal = arr => arr ? (arr[hour] ?? arr.find(v => v !== null) ?? null) : null;
+
+    const aqi = getVal(aqiData.hourly?.us_aqi) ?? 0;
+    const pm25 = getVal(aqiData.hourly?.pm2_5);
+    const pm10 = getVal(aqiData.hourly?.pm10);
+    const no2 = getVal(aqiData.hourly?.nitrogen_dioxide);
+    const o3 = getVal(aqiData.hourly?.ozone);
+
+    const level = getLevel(aqi);
+    flyTo(lat, lon);
+    placeMarker(lat, lon, level.color);
+    showPanel(city, country, aqi, level, pm25, pm10, no2, o3);
+    document.getElementById('hint').classList.add('hidden');
+
+  } catch (e) {
+    showErr('Network error. Please try again.');
+  } finally {
+    document.getElementById('search-btn').textContent = 'GO';
+  }
+}
+
+function showPanel(city, country, aqi, level, pm25, pm10, no2, o3) {
+  document.getElementById('aqi-city').textContent = city;
+  document.getElementById('aqi-country').textContent = country;
+  document.getElementById('aqi-num').textContent = Math.round(aqi);
+  document.getElementById('aqi-num').style.color = level.color;
+  document.getElementById('aqi-status').textContent = level.status;
+  document.getElementById('aqi-status').style.color = level.color;
+  document.getElementById('accent-strip').style.background = level.color;
+
+  const pct = Math.min(aqi / 300, 1) * 100;
+  document.getElementById('aqi-bar-thumb').style.left = pct + '%';
+
+  const pollEl = document.getElementById('pollutants');
+  pollEl.innerHTML = '';
+  [['PM₂.₅', pm25, 'μg/m³'], ['PM₁₀', pm10, 'μg/m³'], ['NO₂', no2, 'μg/m³'], ['O₃', o3, 'μg/m³']].forEach(([n, v, u]) => {
+    if (v == null) return;
+    pollEl.innerHTML += `<div class="pol"><div class="pol-name">${n}</div><div class="pol-val">${Math.round(v)}<span class="pol-unit">${u}</span></div></div>`;
+  });
+
+  document.getElementById('aqi-panel').classList.add('visible');
+}
+
+function showErr(msg) {
+  const el = document.getElementById('err');
+  el.textContent = msg;
+  el.style.display = msg ? 'block' : 'none';
+  if (msg) setTimeout(() => { el.style.display = 'none'; }, 3500);
+}
+
+document.getElementById('search-btn').addEventListener('click', () => {
+  const v = document.getElementById('city-input').value.trim();
+  if (v) searchCity(v);
+});
+document.getElementById('city-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { const v = e.target.value.trim(); if (v) searchCity(v); }
+});
+</script>
+</body>
+</html>
